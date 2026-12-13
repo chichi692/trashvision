@@ -1,0 +1,217 @@
+# 垃圾识别系统 · TrashVision
+
+一个可以在本地直接跑起来的**垃圾目标检测 + 国标四分类**系统：浏览器里上传或拍摄一张图片，
+YOLO 模型会把图中的垃圾物品逐个框出来，并按《生活垃圾分类标志》（GB/T 19095-2019）
+归入 **可回收物 / 有害垃圾 / 厨余垃圾 / 其他垃圾** 四类，同时给出处置建议。
+
+```
+图片 ──▶ YOLO 检测器（6 类材质/物品）──▶ 类别映射 ──▶ 四分类结果 + 处置提示
+                     │
+                     └──▶ 前端 Canvas 画框、汇总卡片、常见物品速查
+```
+
+## 功能
+
+- **目标检测**：一张图里多个物品分别画框，颜色即四分类颜色。
+- **国标四分类**：模型类别 → 国标类别映射表，右侧四张卡片实时汇总数量。
+- **两种输入**：拖拽 / 点击上传 / `Ctrl+V` 粘贴截图；也可以调用摄像头拍照识别。
+- **可调参数**：置信度阈值、NMS IoU 实时可调。
+- **常见物品速查**：内置 60+ 常见物品的四分类与处置提示，支持搜索与分类筛选。
+- **纯本地**：模型、前端、后端都在本机运行，不上传任何图片。
+
+## 界面预览
+
+![首页](docs/ui-home.png)
+
+![识别结果](docs/ui-detect.png)
+
+多张示例图的批量识别效果：
+
+![示例识别](docs/predictions.png)
+
+## 目录结构
+
+```
+trashvision/
+├── app/
+│   ├── main.py          FastAPI 服务：/api/detect、/api/meta、/api/health
+│   ├── detector.py      YOLO 推理封装（线程安全、按需加载）
+│   ├── taxonomy.py      六类模型类别 → 国标四分类映射 + 常见物品知识库
+│   └── static/          前端（原生 HTML/CSS/JS，无构建步骤）
+├── train/
+│   ├── prepare_dataset.py   COCO 标注 → YOLO 格式，分层重划分数据集
+│   └── train.py             训练脚本（Ultralytics YOLO）
+├── tools/               下载 / 预览等辅助脚本
+├── data/
+│   ├── raw/             原始压缩包
+│   ├── extracted/       解压后的 COCO 数据
+│   ├── dataset/         转换后的 YOLO 数据集 + data.yaml
+│   └── samples/         首页示例图片
+├── models/              训练产出的权重（trash_best.pt）
+├── runs/                训练日志、曲线、混淆矩阵
+└── run.ps1              一键启动 Web 服务
+```
+
+## 快速开始
+
+### 1. 环境
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+> 没有 NVIDIA 显卡时把 `cu128` 换成 `cpu` 即可，推理照样能跑，训练会慢很多。
+
+### 2. 准备数据并训练
+
+```powershell
+.\.venv\Scripts\python.exe train\prepare_dataset.py
+.\.venv\Scripts\python.exe train\train.py --epochs 60 --imgsz 512 --batch 32
+```
+
+训练结束会把最佳权重复制到 `models/trash_best.pt`，并在测试集上打印 mAP。
+
+### 3. 启动
+
+```powershell
+.\run.ps1
+# 或
+.\.venv\Scripts\python.exe -m uvicorn main:app --app-dir app --host 127.0.0.1 --port 8000
+```
+
+打开 <http://127.0.0.1:8000> 即可使用。
+
+## 数据集
+
+使用公开数据集 **GARBAGE CLASSIFICATION 3**（Roboflow Universe, CC BY 4.0，
+10 464 张、74 073 个标注框），共 6 个类别：
+
+| 模型类别 | 中文 | 国标类别 |
+| --- | --- | --- |
+| biodegradable | 生物可降解物 | 厨余垃圾 |
+| cardboard | 纸板 / 纸箱 | 可回收物 |
+| glass | 玻璃 | 可回收物 |
+| metal | 金属 | 可回收物 |
+| paper | 纸张 | 可回收物 |
+| plastic | 塑料 | 可回收物 |
+
+原始导出按文件名顺序切分 train/valid/test，导致各类别在三个集合里严重失衡
+（测试集几乎全是 plastic/paper）。`prepare_dataset.py` 因此把三个集合合并，
+再按每个样本的类别前缀做**分层随机切分**（8:1:1），得到：
+
+| 划分 | 图片 | 标注框 |
+| --- | --- | --- |
+| train | 8 369 | 60 113 |
+| val | 1 043 | 6 854 |
+| test | 1 052 | 7 106 |
+
+## 训练配置
+
+| 项 | 值 |
+| --- | --- |
+| 模型 | YOLO11s（COCO 预训练，9.43M 参数） |
+| 输入尺寸 | 416 × 416 |
+| epochs / batch | 20 / 16 |
+| 增强 | mosaic=0.5，HSV、随机翻转、平移缩放，最后 10 轮关闭 mosaic |
+| 优化器 | AdamW（auto lr），余弦退火，预训练权重初始化 |
+| 硬件 | NVIDIA RTX 4060 Laptop 8 GB（CUDA 12.8，torch 2.9.1） |
+| 训练耗时 | 约 55 分钟（20 轮） |
+
+### 结果
+
+验证集（1 043 张）与测试集（1 052 张）上的表现：
+
+| 指标 | val | test |
+| --- | --- | --- |
+| mAP@50 | **0.666** | **0.605** |
+| mAP@50-95 | 0.465 | 0.396 |
+| Precision | 0.705 | 0.670 |
+| Recall | 0.589 | 0.546 |
+
+测试集分类别明细：
+
+| 类别 | 中文 | P | R | mAP50 | mAP50-95 |
+| --- | --- | --- | --- | --- | --- |
+| metal | 金属 | 0.764 | 0.719 | **0.783** | 0.563 |
+| glass | 玻璃 | 0.772 | 0.595 | 0.658 | 0.488 |
+| paper | 纸张 | 0.603 | 0.546 | 0.574 | 0.350 |
+| cardboard | 纸板 | 0.569 | 0.487 | 0.566 | 0.337 |
+| biodegradable | 生物可降解物 | 0.682 | 0.467 | 0.548 | 0.298 |
+| plastic | 塑料 | 0.630 | 0.461 | 0.501 | 0.341 |
+
+推理速度：RTX 4060 上单张 416×416 约 **40–50 ms**（含前后处理）。
+训练曲线、混淆矩阵见 `runs/trash/`，训练曲线也收录在 `docs/training-curves.png`。
+20 轮结束时 mAP 仍在上升，继续训练（提高 `--epochs`）还能再涨 3–5 个点。
+
+### 断点续训
+
+训练中断后从 `last.pt` 继续，不会重复已完成的轮次：
+
+```powershell
+.\.venv\Scripts\python.exe train\train.py --model runs\trash\weights\last.pt --resume
+```
+
+训练结束后脚本会自动把 `best.pt` 复制成 `models/trash_best.pt`，并在测试集上打印 mAP。
+
+### 常见问题
+
+- **首次运行提示下载 `Arial.ttf` 失败**：绘图字体被墙。把任意 `Arial.ttf` 放到
+  `%YOLO_CONFIG_DIR%\Ultralytics\` 下（本项目默认 `config/Ultralytics/`）即可。
+- **`PermissionError: [WinError 5]` / 多进程报错**：受限环境里 `multiprocessing` 的命名管道不可用，
+  训练脚本已通过 `compat_serialpool.py` 把线程池降级为串行，并用 `--workers 0` 启动。
+- **训练很慢**：数据增强在 CPU 上单线程跑，GPU 利用率不会打满。可降低 `--imgsz`、减少 `--epochs`，
+  或换到不受限的环境并加 `--workers 4`。
+- **显存不够**：把 `--batch` 降到 8 / 4，或把 `--imgsz` 降到 320。
+
+### 测试
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+覆盖四分类映射、知识库完整性与 `/api/meta` 返回结构。
+
+## 接口
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/api/health` | 模型是否加载、权重路径、参数量 |
+| GET | `/api/meta` | 四分类定义、模型类别映射、常见物品知识库 |
+| POST | `/api/detect` | `multipart/form-data`：`file` + `conf` + `iou`，返回检测框与汇总 |
+| GET | `/api/samples` | 首页示例图片列表 |
+
+`/api/detect` 返回示例：
+
+```json
+{
+  "width": 416, "height": 416, "inference_ms": 21.4,
+  "items": [
+    {"id": 1, "class": "plastic", "class_cn": "塑料", "category": "recyclable",
+     "category_cn": "可回收物", "color": "#1e88e5", "conf": 0.91,
+     "box": [12.0, 88.0, 404.0, 310.0], "hint": "饮料瓶、塑料包装、塑料袋、塑料容器"}
+  ],
+  "summary": {"recyclable": 1, "hazardous": 0, "kitchen": 0, "other": 0},
+  "count": 1
+}
+```
+
+## 覆盖范围与扩展
+
+当前检测模型覆盖 **可回收物** 与 **厨余垃圾** 两个大类（6 个材质/物品类别）。
+**有害垃圾**（电池、灯管、药品等）与 **其他垃圾**（纸巾、烟头、陶瓷等）没有对应的
+训练类别，因此不会出现在检测结果里——这两类通过右侧的「常见物品速查」提供判别依据。
+
+要让模型直接识别这两类，按下面的方式扩充即可，代码无需改动：
+
+1. 找到带 `battery` / `cigarette` / `tissue` 等类别的检测数据集（或自行标注少量图片）；
+2. 把类别名加入 `train/prepare_dataset.py` 的 `CLASSES`，重新生成数据集；
+3. 在 `app/taxonomy.py` 的 `CLASS_MAP` 里补上「类别 → 国标分类」的映射；
+4. 重新训练，`models/trash_best.pt` 会被自动替换。
+
+## 说明
+
+- 数据集：[GARBAGE CLASSIFICATION 3](https://universe.roboflow.com/material-identification/garbage-classification-3)，CC BY 4.0。
+- 模型：Ultralytics YOLO11。
+- 本项目仅用于学习与演示，实际投放请以当地垃圾分类规定为准。

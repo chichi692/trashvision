@@ -1,0 +1,162 @@
+"""Convert the Roboflow COCO export into a YOLO dataset.
+
+The published export ships train/valid/test folders that are split by filename,
+which leaves the classes wildly unbalanced between splits (the test folder is
+almost all plastic/paper).  We therefore merge everything and re-split with
+stratification on each image's class prefix (``biodegradable1234_jpg...``).
+
+Input : data/extracted/{train,valid,test}/_annotations.coco.json + images
+Output: data/dataset/{images,labels}/{train,val,test}
+        data/dataset/data.yaml
+        data/samples/*.jpg   (a handful of busy images for the demo page)
+
+Run:  python train/prepare_dataset.py
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import re
+import shutil
+import sys
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+EXTRACTED = ROOT / "data" / "extracted"
+DATASET = ROOT / "data" / "dataset"
+SAMPLES = ROOT / "data" / "samples"
+
+SPLITS = {"train": 0.80, "val": 0.10, "test": 0.10}
+CLASSES = ["biodegradable", "cardboard", "glass", "metal", "paper", "plastic"]
+PREFIX_RE = re.compile(r"^([a-z]+)\d")
+
+
+def link_or_copy(src: Path, dst: Path) -> None:
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    if dst.exists():
+        return
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
+def collect() -> list[dict]:
+    """Read every COCO export and flatten it into one list of samples."""
+    samples: list[dict] = []
+    for split in ("train", "valid", "test"):
+        src_dir = EXTRACTED / split
+        json_path = src_dir / "_annotations.coco.json"
+        if not json_path.is_file():
+            raise SystemExit(f"缺少标注文件：{json_path}")
+        coco = json.loads(json_path.read_text(encoding="utf-8"))
+        id2name = {c["id"]: c["name"] for c in coco["categories"]}
+        name2idx = {name: CLASSES.index(name) for name in CLASSES}
+
+        images = {img["id"]: img for img in coco["images"]}
+        per_image: dict[int, list[str]] = defaultdict(list)
+        for ann in coco["annotations"]:
+            img = images.get(ann["image_id"])
+            if img is None:
+                continue
+            x, y, w, h = ann["bbox"]
+            if w <= 1 or h <= 1:
+                continue
+            cx = min(max((x + w / 2) / img["width"], 0.0), 1.0)
+            cy = min(max((y + h / 2) / img["height"], 0.0), 1.0)
+            nw = min(w / img["width"], 1.0)
+            nh = min(h / img["height"], 1.0)
+            name = id2name[ann["category_id"]]
+            per_image[img["id"]].append(f"{name2idx[name]} {cx:.6f} {cy:.6f} {nw:.6f} {nh:.6f}")
+
+        for img_id, lines in per_image.items():
+            img = images[img_id]
+            src = src_dir / img["file_name"]
+            if not src.is_file():
+                continue
+            match = PREFIX_RE.match(img["file_name"])
+            samples.append(
+                {
+                    "src": src,
+                    "file_name": img["file_name"],
+                    "lines": lines,
+                    "group": match.group(1) if match else "unknown",
+                }
+            )
+    return samples
+
+
+def main() -> None:
+    if not EXTRACTED.is_dir():
+        raise SystemExit(f"找不到解压后的数据：{EXTRACTED}")
+    all_samples = collect()
+    if not all_samples:
+        raise SystemExit("没有读到任何带标注的图片")
+
+    # Stratified shuffle: keep every class prefix balanced across splits.
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for s in all_samples:
+        groups[s["group"]].append(s)
+
+    rng = random.Random(2024)
+    assigned: dict[str, list[dict]] = {k: [] for k in SPLITS}
+    for group, items in groups.items():
+        rng.shuffle(items)
+        n = len(items)
+        n_train = int(n * SPLITS["train"])
+        n_val = int(n * SPLITS["val"])
+        assigned["train"] += items[:n_train]
+        assigned["val"] += items[n_train : n_train + n_val]
+        assigned["test"] += items[n_train + n_val :]
+
+    if DATASET.exists():
+        shutil.rmtree(DATASET)
+
+    for split, items in assigned.items():
+        img_out = DATASET / "images" / split
+        lbl_out = DATASET / "labels" / split
+        img_out.mkdir(parents=True, exist_ok=True)
+        lbl_out.mkdir(parents=True, exist_ok=True)
+        boxes = Counter()
+        for s in items:
+            link_or_copy(s["src"], img_out / s["file_name"])
+            (lbl_out / (Path(s["file_name"]).stem + ".txt")).write_text(
+                "\n".join(s["lines"]) + "\n", encoding="utf-8"
+            )
+            for line in s["lines"]:
+                boxes[CLASSES[int(line.split()[0])]] += 1
+        detail = ", ".join(f"{k}={boxes[k]}" for k in CLASSES)
+        print(f"{split:5s}: {len(items):5d} 张, {sum(boxes.values()):6d} 个框  [{detail}]")
+
+    yaml = DATASET / "data.yaml"
+    yaml.write_text(
+        "# generated by train/prepare_dataset.py\n"
+        f"path: {DATASET.as_posix()}\n"
+        "train: images/train\n"
+        "val: images/val\n"
+        "test: images/test\n"
+        f"nc: {len(CLASSES)}\n"
+        f"names: {CLASSES}\n",
+        encoding="utf-8",
+    )
+    print(f"\ndata.yaml: {yaml}")
+    pick_samples(assigned["test"])
+
+
+def pick_samples(test_items: list[dict]) -> None:
+    """Copy a few test images with several objects so the demo has examples."""
+    busy = sorted(test_items, key=lambda s: -len(s["lines"]))[:12]
+    random.Random(11).shuffle(busy)
+    SAMPLES.mkdir(parents=True, exist_ok=True)
+    for old in SAMPLES.glob("*.jpg"):
+        old.unlink()
+    for i, s in enumerate(busy[:6], start=1):
+        shutil.copy2(s["src"], SAMPLES / f"sample_{i:02d}.jpg")
+    print(f"samples : {min(len(busy), 6)} -> {SAMPLES}")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

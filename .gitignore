@@ -1,0 +1,31 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.so
+.venv/
+venv/
+
+# --- 本地数据（体积大、可重新生成）---
+data/raw/
+data/extracted/
+data/dataset/
+!data/samples/
+
+# --- 训练产物 ---
+runs/
+*.cache
+*.log
+config/
+
+# --- 模型 ---
+models/*.pt
+!models/trash_best.pt
+
+# --- 工具链 / 缓存 ---
+wheels/
+*.whl
+
+# --- 系统 ---
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,13 @@
+# 运行环境：Python 3.11+（本项目在 3.13 上验证）
+# GPU 版本请按显卡驱动选择对应的 CUDA 源，例如：
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 然后再安装本文件。
+torch>=2.6
+torchvision>=0.21
+ultralytics>=8.3
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+pillow>=10.0
+numpy>=1.26
+opencv-python>=4.9

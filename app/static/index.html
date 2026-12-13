@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>垃圾识别系统 · TrashVision</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♻️</text></svg>">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">♻️</span>
+    <div>
+      <h1>垃圾识别系统</h1>
+      <p>目标检测 · 国标四分类 · GB/T 19095-2019</p>
+    </div>
+  </div>
+  <div class="topbar-right">
+    <span id="modelBadge" class="badge badge--loading">模型加载中…</span>
+    <button id="btnAbout" class="ghost">使用说明</button>
+  </div>
+</header>
+
+<main class="layout">
+  <!-- ---------------------------------------------------------------- 左栏 -->
+  <section class="panel panel--input">
+    <div class="panel-head">
+      <h2>1 · 选择图片</h2>
+      <div class="tabs" role="tablist">
+        <button class="tab is-active" data-tab="upload" role="tab">上传 / 拖拽</button>
+        <button class="tab" data-tab="camera" role="tab">摄像头</button>
+      </div>
+    </div>
+
+    <!-- 上传区 -->
+    <div id="tabUpload" class="tab-panel is-active">
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <svg viewBox="0 0 24 24" width="44" height="44" aria-hidden="true">
+          <path fill="currentColor" d="M12 16l-5-5h3V4h4v7h3l-5 5zm-7 2h14v2H5v-2z"/>
+        </svg>
+        <p><strong>点击选择、拖拽图片到此处</strong></p>
+        <p class="muted">支持 JPG / PNG / WEBP，也可以直接 Ctrl+V 粘贴截图</p>
+        <input id="fileInput" type="file" accept="image/*" hidden>
+      </div>
+      <div class="samples">
+        <span class="muted">示例图片：</span>
+        <div id="sampleList" class="sample-list"></div>
+      </div>
+    </div>
+
+    <!-- 摄像头 -->
+    <div id="tabCamera" class="tab-panel">
+      <div class="camera-wrap">
+        <video id="video" playsinline muted></video>
+        <div id="cameraHint" class="camera-hint">点击「开启摄像头」授权后即可实时取景</div>
+      </div>
+      <div class="row">
+        <button id="btnCamera" class="secondary">开启摄像头</button>
+        <button id="btnCapture" class="secondary" disabled>拍照识别</button>
+      </div>
+    </div>
+
+    <!-- 预览 -->
+    <div id="stage" class="stage is-empty">
+      <div class="stage-empty">识别结果会显示在这里</div>
+      <div class="canvas-wrap" hidden>
+        <canvas id="canvas"></canvas>
+      </div>
+    </div>
+
+    <div class="controls">
+      <label class="slider">
+        <span>置信度阈值 <b id="confValue">0.35</b></span>
+        <input id="conf" type="range" min="0.05" max="0.9" step="0.05" value="0.35">
+      </label>
+      <label class="slider">
+        <span>重叠抑制 IoU <b id="iouValue">0.50</b></span>
+        <input id="iou" type="range" min="0.1" max="0.9" step="0.05" value="0.5">
+      </label>
+      <div class="row row--end">
+        <button id="btnReset" class="ghost" disabled>清除</button>
+        <button id="btnDetect" class="primary" disabled>开始识别</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ---------------------------------------------------------------- 右栏 -->
+  <section class="panel panel--result">
+    <div class="panel-head">
+      <h2>2 · 识别结果</h2>
+      <span id="inferTime" class="muted"></span>
+    </div>
+
+    <div id="summary" class="summary">
+      <!-- 四分类卡片由 JS 渲染 -->
+    </div>
+
+    <div id="resultHint" class="result-hint">
+      <p>上传或拍摄一张图片，系统会用 YOLO 检测其中的垃圾物品，并依据《生活垃圾分类标志》归入四分类。</p>
+    </div>
+
+    <ul id="items" class="items"></ul>
+
+    <div class="panel-head panel-head--sub">
+      <h3>常见物品速查</h3>
+      <input id="kbSearch" class="search" type="search" placeholder="搜索：电池 / 果皮 / 纸箱 …">
+    </div>
+    <div id="kbFilter" class="chips"></div>
+    <ul id="knowledge" class="knowledge"></ul>
+  </section>
+</main>
+
+<footer class="footer">
+  <span>模型：YOLO11 · 数据集：GARBAGE CLASSIFICATION 3（CC BY 4.0，10464 张）</span>
+  <span id="footerStat"></span>
+</footer>
+
+<dialog id="aboutDialog">
+  <h2>使用说明</h2>
+  <ol>
+    <li><b>上传</b>：点击虚线框选择图片，或直接把图片拖进来；也可以截图后按 Ctrl+V 粘贴。</li>
+    <li><b>摄像头</b>：切换到「摄像头」页签，授权后点「拍照识别」，适合现场演示。</li>
+    <li><b>调参</b>：置信度阈值越高，结果越保守；IoU 控制重叠框的合并程度。</li>
+    <li><b>结果</b>：左侧图片上会给每个物品画框，颜色对应国标四分类；右侧列出明细与处置提示。</li>
+  </ol>
+  <h3>覆盖范围</h3>
+  <p>当前模型可检测 6 类材质/物品：生物可降解物、纸板、玻璃、金属、纸张、塑料，分别映射到「厨余垃圾」与「可回收物」。有害垃圾、其他垃圾的判别请参考下方的常见物品速查表；如需覆盖更多类别，可按 README 的方法扩充数据集后重新训练。</p>
+  <button id="btnCloseAbout" class="primary">知道了</button>
+</dialog>
+
+<script src="/app.js"></script>
+</body>
+</html>
