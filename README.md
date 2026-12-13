@@ -1,5 +1,8 @@
 # 垃圾识别系统 · TrashVision
 
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](LICENSE)
+[![python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
+
 一个可以在本地直接跑起来的**垃圾目标检测 + 国标四分类**系统：浏览器里上传或拍摄一张图片，
 YOLO 模型会把图中的垃圾物品逐个框出来，并按《生活垃圾分类标志》（GB/T 19095-2019）
 归入 **可回收物 / 有害垃圾 / 厨余垃圾 / 其他垃圾** 四类，同时给出处置建议。
@@ -53,6 +56,15 @@ trashvision/
 ```
 
 ## 快速开始
+
+### 0. 获取代码
+
+```bash
+git clone https://github.com/chichi692/trashvision.git
+cd trashvision
+```
+
+模型权重（`models/trash_best.pt`，18 MB）已随仓库提供，**克隆下来就能直接推理，不用训练**。
 
 ### 1. 环境
 
