@@ -38,6 +38,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--mosaic", type=float, default=0.7)
     p.add_argument("--cache", default="disk", choices=["disk", "ram", "none"])
     p.add_argument("--name", default="trash_detector")
+    p.add_argument("--out", default="", help="权重输出路径，默认 models/trash_best.pt")
     p.add_argument("--quick", action="store_true", help="2 个 epoch 的冒烟测试")
     p.add_argument("--resume", action="store_true", help="从 --model 指定的 last.pt 续训")
     return p.parse_args()
@@ -95,7 +96,12 @@ def main() -> int:
 
     best = Path(model.trainer.best)
     MODELS.mkdir(parents=True, exist_ok=True)
-    target = MODELS / ("trash_smoke.pt" if args.quick else "trash_best.pt")
+    if args.out:
+        target = Path(args.out)
+    elif args.quick:
+        target = MODELS / "trash_smoke.pt"
+    else:
+        target = MODELS / "trash_best.pt"
     shutil.copy2(best, target)
     print(f"\n最佳权重: {best}\n已复制到 : {target}")
 
