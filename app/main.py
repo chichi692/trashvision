@@ -79,7 +79,7 @@ def sample(name: str):
 @app.post("/api/detect")
 async def detect(
     file: UploadFile = File(...),
-    conf: float = Form(0.35),
+    conf: float = Form(0.25),
     iou: float = Form(0.5),
 ):
     conf = min(max(conf, 0.01), 0.95)

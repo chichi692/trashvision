@@ -96,7 +96,7 @@ class TrashDetector:
     def detect(
         self,
         image_bytes: bytes,
-        conf: float = 0.35,
+        conf: float = 0.25,
         iou: float = 0.5,
         max_items: int = 60,
     ) -> dict:

@@ -7,7 +7,7 @@ const state = {
   objectUrl: null,
   result: null,
   activeId: null,
-  conf: 0.35,
+  conf: 0.25,
   iou: 0.5,
   busy: false,
   kbCategory: "all",
@@ -145,12 +145,20 @@ function renderResult() {
 
   if (!r.items.length) {
     $("#items").innerHTML = "";
-    showHint("没有检测到置信度足够高的垃圾物品。可以调低「置信度阈值」再试一次，或换一张主体更清晰的图片。");
+    showHint("没有检测到置信度足够高的垃圾物品。可以调低「置信度阈值」再试一次，或换一张主体更清晰的图片。", "warn");
   } else {
     const cats = r.items
       .map((it) => it.category_cn)
       .filter((v, i, a) => a.indexOf(v) === i);
-    showHint(`共识别到 ${r.count} 个物品，涉及 ${cats.join("、")}。点击列表项可在图中定位对应框。`);
+    if (r.count >= 5) {
+      // 实测：每图 5 个以上物体时召回明显下降，主动提示用户靠近拍
+      showHint(
+        `共识别到 ${r.count} 个物品，涉及 ${cats.join("、")}。场景较杂时密集、偏小的物品容易漏检，靠近分别拍摄会更准。`,
+        "warn"
+      );
+    } else {
+      showHint(`共识别到 ${r.count} 个物品，涉及 ${cats.join("、")}。点击列表项可在图中定位对应框。`);
+    }
     renderItems();
   }
   renderCategoryCards();
@@ -204,8 +212,10 @@ function renderItems() {
   });
 }
 
-function showHint(text) {
-  $("#resultHint").textContent = text || "";
+function showHint(text, tone) {
+  const box = $("#resultHint");
+  box.textContent = text || "";
+  box.classList.toggle("is-warn", tone === "warn");
 }
 
 /* ------------------------------------------------------------------ canvas */

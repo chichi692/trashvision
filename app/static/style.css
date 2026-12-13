@@ -247,6 +247,11 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 12px 14px;
 }
 .result-hint:empty { display: none; }
+.result-hint.is-warn {
+  color: #7a4b00;
+  background: #fff8e8;
+  border-color: #f3d9a4;
+}
 
 /* ----------------------------------------------------------------- items */
 .items { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
