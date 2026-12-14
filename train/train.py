@@ -39,6 +39,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--cache", default="disk", choices=["disk", "ram", "none"])
     p.add_argument("--name", default="trash_detector")
     p.add_argument("--out", default="", help="权重输出路径，默认 models/trash_best.pt")
+    p.add_argument("--lr0", type=float, default=0.0,
+                   help="初始学习率；>0 时强制用 AdamW，适合在已收敛模型上小步微调")
+    p.add_argument("--warmup", type=float, default=3.0, help="warmup 轮数")
     p.add_argument("--quick", action="store_true", help="2 个 epoch 的冒烟测试")
     p.add_argument("--resume", action="store_true", help="从 --model 指定的 last.pt 续训")
     return p.parse_args()
@@ -71,6 +74,8 @@ def main() -> int:
         print(f"续训：{args.model}")
         model.train(resume=True)
     else:
+        # optimizer=auto 会忽略 lr0，所以指定学习率时强制用 AdamW
+        tuned = args.lr0 > 0
         results = model.train(
             data=str(data_path),
             epochs=args.epochs,
@@ -83,7 +88,9 @@ def main() -> int:
             name=args.name,
             exist_ok=True,
             pretrained=True,
-            optimizer="auto",
+            optimizer="AdamW" if tuned else "auto",
+            lr0=args.lr0 if tuned else 0.01,
+            warmup_epochs=args.warmup,
             cos_lr=True,
             close_mosaic=10 if args.epochs > 10 else 0,
             mosaic=args.mosaic,
