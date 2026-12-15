@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>预标注校对 · TrashVision</title>
+<style>
+  :root {
+    --bg: #0f141a; --panel: #161d25; --line: #26313d; --ink: #e6edf3; --soft: #93a4b5;
+    --accent: #2ea86b; --danger: #e5534b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 14px/1.5 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif; height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 14px; padding: 10px 16px; background: var(--panel);
+           border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  .path { color: var(--soft); font-size: 12px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .pill { font-size: 12px; padding: 3px 10px; border-radius: 999px; background: #1e2833; color: var(--soft); border: 1px solid var(--line); }
+  .pill.ok { color: #7ee2a8; border-color: #245c3d; }
+  button { font: inherit; color: var(--ink); background: #1e2833; border: 1px solid var(--line);
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button:hover { border-color: #3a4a5c; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06130c; font-weight: 600; }
+  main { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }
+  .stage { padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .canvas-wrap { flex: 1; display: grid; place-items: center; background: #0b1015; border: 1px solid var(--line);
+                 border-radius: 10px; overflow: hidden; min-height: 0; }
+  canvas { max-width: 100%; max-height: 100%; display: block; cursor: crosshair; }
+  .hintbar { color: var(--soft); font-size: 12px; }
+  aside { border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+  .aside-head { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .boxes { flex: 1; overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+  .box-row { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center;
+             padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: #131a22; cursor: pointer; }
+  .box-row.sel { outline: 2px solid var(--accent); }
+  .idx { width: 20px; height: 20px; border-radius: 5px; display: grid; place-items: center; font-size: 11px; color: #06130c; font-weight: 700; }
+  select { width: 100%; background: #0f161d; color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; font: inherit; }
+  .del { color: var(--danger); background: transparent; border: 0; cursor: pointer; font-size: 15px; padding: 0 4px; }
+  .palette { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-top: 1px solid var(--line); }
+  .swatch { border-radius: 6px; padding: 4px 8px; font-size: 12px; border: 1px solid var(--line); background: #131a22; cursor: pointer; }
+  .swatch.cur { outline: 2px solid var(--accent); }
+  .nav { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .nav button { flex: 1; }
+  .empty { color: var(--soft); padding: 16px; text-align: center; font-size: 13px; }
+  .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: #1e2833;
+           border: 1px solid var(--line); padding: 8px 16px; border-radius: 999px; font-size: 13px; opacity: 0; transition: .2s; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>预标注校对</h1>
+  <span class="path" id="dirLabel"></span>
+  <span class="spacer"></span>
+  <span class="pill" id="progress">-/-</span>
+  <span class="pill" id="boxCount">0 个框</span>
+  <span class="pill" id="saveState">已保存</span>
+  <button class="primary" id="btnSave">保存 (Ctrl+S)</button>
+</header>
+
+<main>
+  <div class="stage">
+    <div class="canvas-wrap"><canvas id="canvas"></canvas></div>
+    <div class="hintbar">
+      拖拽空白处新建框 · 点击框选中 · <b>Delete</b> 删除 · <b>1–6</b> 改类别 · <b>← →</b> 切图 · 切换图片会自动保存
+    </div>
+  </div>
+
+  <aside>
+    <div class="aside-head">
+      <strong style="font-size:13px">本图标注</strong>
+      <span class="spacer"></span>
+      <button id="btnClear">清空</button>
+    </div>
+    <div class="boxes" id="boxList"></div>
+    <div class="palette" id="palette"></div>
+    <div class="nav">
+      <button id="btnPrev">← 上一张</button>
+      <button id="btnNext">下一张 →</button>
+    </div>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const state = {
+  dir: "", classes: [], images: [], idx: 0,
+  boxes: [], sel: -1, dirty: false, img: null, dragging: null,
+};
+
+const $ = (s) => document.querySelector(s);
+const canvas = $("#canvas");
+const ctx = canvas.getContext("2d");
+
+/* ---------------------------------------------------------------- 初始化 */
+async function boot() {
+  const meta = await (await fetch("/api/meta")).json();
+  state.dir = meta.dir;
+  state.classes = meta.classes;
+  state.images = meta.images;
+  $("#dirLabel").textContent = meta.dir;
+  renderPalette();
+  if (!state.images.length) {
+    $("#boxList").innerHTML = '<div class="empty">这个目录里没有图片</div>';
+    return;
+  }
+  await goTo(0);
+}
+
+function colorOf(c) { return (state.classes[c] || {}).color || "#888"; }
+
+function renderPalette() {
+  const host = $("#palette");
+  host.innerHTML = "";
+  state.classes.forEach((c, i) => {
+    const b = document.createElement("button");
+    b.className = "swatch";
+    b.style.borderLeft = `4px solid ${c.color}`;
+    b.textContent = `${i + 1}. ${c.cn}`;
+    b.onclick = () => { applyClass(i); };
+    host.appendChild(b);
+  });
+}
+
+/* ---------------------------------------------------------------- 切图 */
+async function goTo(i) {
+  if (state.dirty) await save();
+  state.idx = Math.max(0, Math.min(i, state.images.length - 1));
+  state.sel = -1;
+  const name = state.images[state.idx];
+  const [label] = await Promise.all([fetch(`/api/label/${encodeURIComponent(name)}`).then(r => r.json())]);
+  state.boxes = label.boxes || [];
+  state.dirty = false;
+  updateStatus();
+
+  const img = new Image();
+  img.onload = () => {
+    state.img = img;
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    fitCanvas();
+    draw();
+  };
+  img.src = `/img/${encodeURIComponent(name)}?t=${Date.now()}`;
+  renderList();
+}
+
+/* 让图片尽量填满左侧区域，同时保持比例 */
+function fitCanvas() {
+  if (!state.img) return;
+  const wrap = canvas.parentElement;
+  const maxW = Math.max(200, wrap.clientWidth - 24);
+  const maxH = Math.max(200, wrap.clientHeight - 24);
+  const scale = Math.min(maxW / state.img.naturalWidth, maxH / state.img.naturalHeight);
+  canvas.style.width = Math.round(state.img.naturalWidth * scale) + "px";
+  canvas.style.height = Math.round(state.img.naturalHeight * scale) + "px";
+}
+
+window.addEventListener("resize", () => { fitCanvas(); draw(); });
+
+/* ---------------------------------------------------------------- 绘制 */
+function draw() {
+  if (!state.img) return;
+  ctx.drawImage(state.img, 0, 0);
+  const W = canvas.width, H = canvas.height;
+  const lw = Math.max(2, Math.round(Math.min(W, H) / 400));
+  const fs = Math.max(10, Math.round(Math.min(W, H) / 45));
+
+  state.boxes.forEach((b, i) => {
+    const x = (b.cx - b.w / 2) * W, y = (b.cy - b.h / 2) * H;
+    const w = b.w * W, h = b.h * H;
+    const sel = i === state.sel;
+    ctx.lineWidth = sel ? lw * 2 : lw;
+    ctx.strokeStyle = colorOf(b.c);
+    ctx.strokeRect(x, y, w, h);
+    if (sel) { ctx.globalAlpha = .18; ctx.fillStyle = colorOf(b.c); ctx.fillRect(x, y, w, h); ctx.globalAlpha = 1; }
+    const short = ((state.classes[b.c] || {}).cn || String(b.c)).slice(0, 2);
+    const tag = `${i + 1} ${short}`;
+    ctx.font = `600 ${fs}px "Microsoft YaHei", sans-serif`;
+    const pad = 4, tw = ctx.measureText(tag).width + pad * 2, th = fs * 1.5;
+    let ty = y - th; if (ty < 0) ty = y;
+    ctx.fillStyle = colorOf(b.c);
+    ctx.fillRect(x, ty, tw, th);
+    ctx.fillStyle = "#fff";
+    ctx.textBaseline = "middle";
+    ctx.fillText(tag, x + pad, ty + th / 2 + 1);
+  });
+
+  if (state.dragging) {
+    const d = state.dragging;
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = "#2ea86b";
+    ctx.lineWidth = lw;
+    ctx.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+    ctx.setLineDash([]);
+  }
+}
+
+/* ---------------------------------------------------------------- 列表 */
+function renderList() {
+  const host = $("#boxList");
+  host.innerHTML = "";
+  if (!state.boxes.length) {
+    host.innerHTML = '<div class="empty">这张图没有框<br>拖拽画一个</div>';
+    return;
+  }
+  state.boxes.forEach((b, i) => {
+    const row = document.createElement("div");
+    row.className = "box-row" + (i === state.sel ? " sel" : "");
+    row.onclick = () => { state.sel = i; draw(); renderList(); };
+    const idx = document.createElement("span");
+    idx.className = "idx";
+    idx.style.background = colorOf(b.c);
+    idx.textContent = i + 1;
+    const sel = document.createElement("select");
+    state.classes.forEach((c, ci) => {
+      const o = document.createElement("option");
+      o.value = ci; o.textContent = `${c.cn}（${c.category_cn}）`;
+      if (ci === b.c) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = (e) => { state.boxes[i].c = Number(e.target.value); markDirty(); draw(); renderList(); };
+    const del = document.createElement("button");
+    del.className = "del"; del.textContent = "✕"; del.title = "删除";
+    del.onclick = (e) => { e.stopPropagation(); state.boxes.splice(i, 1); state.sel = -1; markDirty(); draw(); renderList(); };
+    row.append(idx, sel, del);
+    host.appendChild(row);
+  });
+}
+
+/* ---------------------------------------------------------------- 交互 */
+function toImageCoords(ev) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+    y: (ev.clientY - rect.top) * (canvas.height / rect.height),
+  };
+}
+
+function hitTest(p) {
+  const W = canvas.width, H = canvas.height;
+  for (let i = state.boxes.length - 1; i >= 0; i--) {
+    const b = state.boxes[i];
+    const x = (b.cx - b.w / 2) * W, y = (b.cy - b.h / 2) * H;
+    if (p.x >= x && p.x <= x + b.w * W && p.y >= y && p.y <= y + b.h * H) return i;
+  }
+  return -1;
+}
+
+canvas.addEventListener("mousedown", (ev) => {
+  const p = toImageCoords(ev);
+  const hit = hitTest(p);
+  if (hit >= 0) { state.sel = hit; draw(); renderList(); return; }
+  state.sel = -1;
+  state.dragging = { x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+});
+
+canvas.addEventListener("mousemove", (ev) => {
+  if (!state.dragging) return;
+  const p = toImageCoords(ev);
+  state.dragging.x1 = p.x; state.dragging.y1 = p.y;
+  draw();
+});
+
+window.addEventListener("mouseup", () => {
+  const d = state.dragging;
+  state.dragging = null;
+  if (!d) return;
+  const W = canvas.width, H = canvas.height;
+  const x1 = Math.max(0, Math.min(d.x0, d.x1)), x2 = Math.min(W, Math.max(d.x0, d.x1));
+  const y1 = Math.max(0, Math.min(d.y0, d.y1)), y2 = Math.min(H, Math.max(d.y0, d.y1));
+  if (x2 - x1 < 6 || y2 - y1 < 6) { draw(); return; }
+  const cls = state.sel >= 0 ? state.boxes[state.sel].c : 0;
+  state.boxes.push({
+    c: cls,
+    cx: (x1 + x2) / 2 / W, cy: (y1 + y2) / 2 / H,
+    w: (x2 - x1) / W, h: (y2 - y1) / H,
+  });
+  markDirty(); draw(); renderList();
+});
+
+function applyClass(c) {
+  if (state.sel < 0) { toast("先点一个框，再按数字改类别"); return; }
+  state.boxes[state.sel].c = c;
+  markDirty(); draw(); renderList();
+}
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowLeft") { e.preventDefault(); goTo(state.idx - 1); }
+  else if (e.key === "ArrowRight") { e.preventDefault(); goTo(state.idx + 1); }
+  else if (e.key === "Delete" || e.key === "Backspace") {
+    if (state.sel >= 0) { e.preventDefault(); state.boxes.splice(state.sel, 1); state.sel = -1; markDirty(); draw(); renderList(); }
+  } else if (/^[1-6]$/.test(e.key)) {
+    applyClass(Number(e.key) - 1);
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+    e.preventDefault(); save();
+  }
+});
+
+/* ---------------------------------------------------------------- 保存 */
+function markDirty() { state.dirty = true; $("#saveState").textContent = "未保存"; $("#saveState").className = "pill"; }
+
+async function save() {
+  const name = state.images[state.idx];
+  const resp = await fetch(`/api/label/${encodeURIComponent(name)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ boxes: state.boxes }),
+  });
+  if (!resp.ok) { toast("保存失败"); return; }
+  state.dirty = false;
+  $("#saveState").textContent = "已保存";
+  $("#saveState").className = "pill ok";
+  reviewProgress();
+}
+
+function reviewProgress() {
+  $("#progress").textContent = `${state.idx + 1}/${state.images.length}`;
+  $("#boxCount").textContent = `${state.boxes.length} 个框`;
+}
+
+function updateStatus() { reviewProgress(); }
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._timer);
+  t._timer = setTimeout(() => t.classList.remove("show"), 1600);
+}
+
+$("#btnSave").onclick = save;
+$("#btnPrev").onclick = () => goTo(state.idx - 1);
+$("#btnNext").onclick = () => goTo(state.idx + 1);
+$("#btnClear").onclick = () => {
+  if (!confirm("清空这张图的所有框？")) return;
+  state.boxes = []; state.sel = -1; markDirty(); draw(); renderList();
+};
+
+boot();
+</script>
+</body>
+</html>

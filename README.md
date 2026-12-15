@@ -202,7 +202,38 @@ mAP 会被「一张图里有几个物体」拉偏，所以按物体数分桶单�
 
 训练结束后脚本会自动把 `best.pt` 复制成 `models/trash_best.pt`，并在测试集上打印 mAP。
 
-### 常见问题
+## 预标注与人工校对（扩充数据集用）
+
+拍摄一批新照片后，不必从零画框：先用现有模型预标注，再在网页里逐张改。
+
+```powershell
+# 1. 预标注（默认 conf=0.20，比正式推理宽松，宁可多框）
+.\.venv\Scripts\python.exe tools\prelabel.py --src D:\photos
+
+# 2. 打开校对页面
+.\.venv\Scripts\python.exe tools\label_server.py --dir D:\photos
+# 浏览器访问 http://127.0.0.1:8100
+```
+
+![预标注校对界面](docs/label-ui.png)
+
+校对页操作：
+
+| 操作 | 效果 |
+| --- | --- |
+| 拖拽空白处 | 新建框 |
+| 点击框 | 选中（右侧同步高亮） |
+| `Delete` | 删除选中框 |
+| `1`–`6` | 修改选中框的类别 |
+| `←` / `→` | 上一张 / 下一张（切换时自动保存） |
+| `Ctrl+S` | 手动保存 |
+
+产物：`<dir>/labels/*.txt`（YOLO 格式）和 `<dir>/previews/*.jpg`（带框预览）。
+把图片和标签并入 `data/dataset` 后按前面的训练步骤重训即可。
+
+一页 20 个框的图，熟练后校对约 30–40 秒，比从零标注快 3–4 倍。
+
+## 常见问题
 
 - **首次运行提示下载 `Arial.ttf` 失败**：绘图字体被墙。把任意 `Arial.ttf` 放到
   `%YOLO_CONFIG_DIR%\Ultralytics\` 下（本项目默认 `config/Ultralytics/`）即可。
